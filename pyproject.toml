@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaplastic"
+version = "0.2.0"
+description = "Biologically inspired post-Adam metaplasticity and zero-raw-data generative sleep for continual learning in PyTorch."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Guilherme Amaro", email = "guilhermealves_amaro@hotmail.com"},
+]
+keywords = [
+    "pytorch",
+    "optimizer",
+    "continual-learning",
+    "plasticity",
+    "metaplasticity",
+    "catastrophic-forgetting",
+    "llm",
+    "generative-replay",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.1.0",
+]
+
+[project.optional-dependencies]
+llm = [
+    "transformers>=4.40.0",
+    "datasets>=2.18.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "build>=1.2.0",
+    "twine>=5.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/amaroguilherme/metaplastic"
+Repository = "https://github.com/amaroguilherme/metaplastic"
+Issues = "https://github.com/amaroguilherme/metaplastic/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["metaplastic*"]
+
+[tool.setuptools.package-data]
+metaplastic = ["py.typed"]
