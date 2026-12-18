@@ -168,3 +168,23 @@ def test_ablation_flags() -> None:
     for idx in range(1, len(finals)):
         diff = float((finals[0] - finals[idx]).abs().max().item())
         assert diff > 1e-6, f"Ablation config {configs[idx]} had zero effect!"
+
+
+def test_compact_gpu_vs_pinned_cpu_exact_parity() -> None:
+    """Verify compact pinned-CPU offload with GPU-side casts matches on-device compact mode bit-for-bit."""
+    dev = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    dtype = torch.float16 if dev.type == "cuda" else torch.float32
+    for opt_cls in (MetaPlasticAdamW, MetaAnchorAdamW):
+        torch.manual_seed(123)
+        w_dev = nn.Parameter(torch.randn(32, 32, device=dev, dtype=dtype))
+        w_cpu = nn.Parameter(w_dev.detach().clone())
+        opt_dev = opt_cls([w_dev], lr=1e-2, seed=7, state_mode="compact", state_device="same")
+        opt_cpu = opt_cls([w_cpu], lr=1e-2, seed=7, state_mode="compact", state_device="cpu")
+        for s in range(10):
+            g = torch.randn_like(w_dev) * 0.2
+            w_dev.grad = g.clone()
+            w_cpu.grad = g.clone()
+            opt_dev.step(loss=1.5 - 0.05 * s)
+            opt_cpu.step(loss=1.5 - 0.05 * s)
+        diff = float((w_dev.detach().float() - w_cpu.detach().float()).abs().max().item())
+        assert diff == 0.0, f"{opt_cls.__name__} compact offload parity mismatch: {diff}"

@@ -248,7 +248,7 @@ class BaseMetaPlasticOptimizer(Optimizer):
             if param_dev.type != "cuda":
                 return {"compute": cpu, "master": cpu, "moments": cpu, "utility": cpu, "anchors": cpu}
             free_p, _ = torch.cuda.mem_get_info(param_dev)
-            headroom_p = (total_numel * 2) + int(6.5 * (1024**3))
+            headroom_p = (total_numel * 2) + int(4.2 * (1024**3))
             avail_p = max(0, free_p - headroom_p)
             placement: dict[str, torch.device] = {"compute": param_dev}
             for name, nbytes in (
@@ -341,14 +341,34 @@ class BaseMetaPlasticOptimizer(Optimizer):
                     if use_wref:
                         st["w_ref"] = p.detach().to(dtype=s_dtype).clone()
                 else:
-                    st["master"] = p.detach().to(pl["master"], dtype=torch.float32).clone()
-                    st["exp_avg"] = torch.zeros(p.shape, device=pl["moments"], dtype=torch.bfloat16)
-                    st["exp_avg_sq"] = torch.zeros(p.shape, device=pl["moments"], dtype=torch.bfloat16)
-                    st["u_fast"] = torch.zeros(p.shape, device=pl["utility"], dtype=torch.bfloat16)
-                    st["c_u8"] = torch.zeros(p.shape, device=pl["utility"], dtype=torch.uint8)
-                    st["theta0"] = p.detach().to(pl["anchors"], dtype=torch.bfloat16).clone()
+                    use_pin = param_dev.type == "cuda"
+
+                    def _to_tier(src: torch.Tensor, dev: torch.device, dt: torch.dtype) -> torch.Tensor:
+                        # Cast on source GPU BEFORE copying to CPU so only compact bytes cross PCIe!
+                        t = src.detach().to(dtype=dt).to(dev).clone()
+                        if use_pin and dev.type == "cpu":
+                            try:
+                                t = t.pin_memory()
+                            except RuntimeError:
+                                pass
+                        return t
+
+                    def _zeros_tier(shape: torch.Size, dev: torch.device, dt: torch.dtype) -> torch.Tensor:
+                        if use_pin and dev.type == "cpu":
+                            try:
+                                return torch.zeros(shape, device=dev, dtype=dt, pin_memory=True)
+                            except RuntimeError:
+                                pass
+                        return torch.zeros(shape, device=dev, dtype=dt)
+
+                    st["master"] = _to_tier(p, pl["master"], torch.float32)
+                    st["exp_avg"] = _zeros_tier(p.shape, pl["moments"], torch.bfloat16)
+                    st["exp_avg_sq"] = _zeros_tier(p.shape, pl["moments"], torch.bfloat16)
+                    st["u_fast"] = _zeros_tier(p.shape, pl["utility"], torch.bfloat16)
+                    st["c_u8"] = _zeros_tier(p.shape, pl["utility"], torch.uint8)
+                    st["theta0"] = _to_tier(p, pl["anchors"], torch.bfloat16)
                     if use_wref:
-                        st["w_ref"] = p.detach().to(pl["anchors"], dtype=torch.bfloat16).clone()
+                        st["w_ref"] = _to_tier(p, pl["anchors"], torch.bfloat16)
 
     def observe_loss(self, loss_val: float | torch.Tensor) -> None:
         """Record the scalar loss prior to ``step()`` (convenient with GradScaler or HF Trainer)."""
@@ -599,35 +619,43 @@ class BaseMetaPlasticOptimizer(Optimizer):
                         )
                         p.copy_(pf.to(p.dtype))
                 else:
-                    # Compact offloaded mode: compute directly on `compute_dev` (e.g., cuda:1 on 2x T4)
-                    # so only fp16 gradient & updated weight cross PCIe!
+                    # Compact offloaded mode: transfer native compact dtypes (bf16/uint8) first,
+                    # cast to fp32 ON `compute_dev` (avoiding slow CPU bf16 emulation & 2x PCIe traffic),
+                    # and cast back on GPU before async copy into pinned CPU tiers.
                     cdev = compute_dev if compute_dev is not None else p.device
-                    g = p.grad.to(cdev, dtype=torch.float32)
-                    pf = st["master"].to(cdev, dtype=torch.float32)
-                    m1 = st["exp_avg"].to(cdev, dtype=torch.float32)
-                    m2 = st["exp_avg_sq"].to(cdev, dtype=torch.float32)
-                    u = st["u_fast"].to(cdev, dtype=torch.float32)
-                    cs = st["c_u8"].to(cdev, dtype=torch.float32) / 255.0
-                    t0 = st["theta0"].to(cdev, dtype=torch.float32)
+                    nb = cdev.type == "cuda"
+                    g = p.grad.to(cdev, non_blocking=nb).float()
+                    pf = st["master"].to(cdev, non_blocking=nb).float()
+                    m1 = st["exp_avg"].to(cdev, non_blocking=nb).float()
+                    m2 = st["exp_avg_sq"].to(cdev, non_blocking=nb).float()
+                    u = st["u_fast"].to(cdev, non_blocking=nb).float()
+                    cs = st["c_u8"].to(cdev, non_blocking=nb).float() / 255.0
+                    t0 = st["theta0"].to(cdev, non_blocking=nb).float()
                     w_ref_s = st.get("w_ref")
-                    wr = w_ref_s.to(cdev, dtype=torch.float32) if w_ref_s is not None else None
+                    wr = w_ref_s.to(cdev, non_blocking=nb).float() if w_ref_s is not None else None
 
                     self._apply_update(
                         pf, g, m1, m2, u, cs, t0, wr, step_t, surprise, group,
                         mode=mode, sleep_lr_scale=sleep_lr_scale,
                     )
 
-                    if st["master"].device == cdev:
-                        st["master"].copy_(pf)
-                    else:
-                        st["master"].copy_(pf.to(st["master"].device, dtype=torch.float32))
-                    st["exp_avg"].copy_(m1.to(st["exp_avg"].device, dtype=torch.bfloat16))
-                    st["exp_avg_sq"].copy_(m2.to(st["exp_avg_sq"].device, dtype=torch.bfloat16))
-                    st["u_fast"].copy_(u.to(st["u_fast"].device, dtype=torch.bfloat16))
-                    st["c_u8"].copy_((cs * 255.0).round().to(st["c_u8"].device, dtype=torch.uint8))
+                    if pf.data_ptr() != st["master"].data_ptr():
+                        st["master"].copy_(pf, non_blocking=nb)
+                    st["exp_avg"].copy_(m1.to(torch.bfloat16), non_blocking=nb)
+                    st["exp_avg_sq"].copy_(m2.to(torch.bfloat16), non_blocking=nb)
+                    st["u_fast"].copy_(u.to(torch.bfloat16), non_blocking=nb)
+                    st["c_u8"].copy_((cs * 255.0).round().to(torch.uint8), non_blocking=nb)
                     if w_ref_s is not None and wr is not None:
-                        w_ref_s.copy_(wr.to(w_ref_s.device, dtype=torch.bfloat16))
-                    p.copy_(pf.to(p.device, dtype=p.dtype))
+                        w_ref_s.copy_(wr.to(torch.bfloat16), non_blocking=nb)
+                    p.copy_(pf.to(p.dtype), non_blocking=nb)
+
+        if (
+            self.state_mode == "compact"
+            and compute_dev is not None
+            and compute_dev.type == "cuda"
+            and any(d.type == "cpu" for k, d in (self._placement or {}).items() if k != "compute")
+        ):
+            torch.cuda.synchronize(compute_dev)
 
         return loss_out
 
