@@ -2,11 +2,12 @@
 
 **Biologically inspired post-Adam metaplasticity (`MetaPlasticAdamW`, `MetaAnchorAdamW`) and zero-raw-data Generative Sleep (`GenerativeSleepEngine` / *MetaSleep*) for continual learning in PyTorch.**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25496390.svg)](https://doi.org/10.5281/zenodo.25496390)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/amaroguilherme/metaplastic/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 [![PyTorch 2.1+](https://img.shields.io/badge/PyTorch-2.1+-ee4c2c.svg)](https://pytorch.org/)
 
-Drop-in replacement for `torch.optim.AdamW` with **zero inference overhead**, **zero architecture modifications**, and **zero stored raw training data** — validated across `MLP`, `ResNet`, `Transformer`, `OLMo 2 1B (4T)`, `Qwen3-1.7B`, and the official 8-task multilingual/code/math `TRACE` benchmark.
+Drop-in replacement for `torch.optim.AdamW` with **zero inference overhead**, **zero architecture modifications**, and **zero stored raw training data** — validated across `414` controlled runs on `MLP`, `ResNet`, `Transformer`, `OLMo 2 1B (4T)`, `Qwen3-1.7B`, `Qwen3-4B`, and the official 8-task multilingual/code/math `TRACE` benchmark.
 
 ---
 
@@ -108,25 +109,24 @@ sleep.register_cue("[MY_TASK]")
 1. **Post-Adam Synaptic Gating (Eliminating Scale-Invariance Cancellation):** Multiplying a protection gate `p_i` onto raw gradients *before* Adam cancels out identically in `m1_hat / sqrt(m2_hat)`. Applying `p_i = (1 - c_i)^gamma` *after* Adam normalization restores true synaptic protection (`+21.2 pp` and `5.4×` fewer dormant neurons in ablations).
 2. **Directional Taylor Utility + Asymmetric 2-Level Benna–Fusi Cascade:** Tracks first-order loss sensitivity (`-g_i * w_i`), converts layer-normalized utility into a consolidation tag, and consolidates rapidly (`1 - beta_fast`) while decaying `20×` slower (`1 - beta_slow`), preserving a non-saturating plastic reserve and preventing the spectral rank collapse (`erank`) observed in single-level protection methods.
 3. **Online Surprise Neuromodulation & Continuous Anchor Bridge:** Dynamically modulates plasticity via online prediction-error surprise (zero task IDs). `MetaAnchorAdamW` interpolates `a_i = (1 - c_i^2) * theta_0 + c_i^2 * w_ref` for horizon-independent bounded weight drift.
-4. **Decoupled REM/NREM Dreaming + Blind Epistemic Filtering:** High-entropy REM prompt sampling (`T = 0.9`, `top-p = 0.95`) prevents prompt mode collapse (`100%` unique prompts across 5 recursive generations), while deterministic NREM answer completion (`T = 0`) + length-normalized log-prob filtering boosts dream accuracy by `+8` to `+18.7 pp` with zero external verifier.
+4. **Decoupled REM/NREM Dreaming + Blind Epistemic Filtering:** High-entropy REM prompt sampling (`T = 0.9`, `top-p = 0.95`) prevents prompt mode collapse (`100%` unique prompts across 5 recursive generations), while deterministic NREM answer completion (`T = 0`) + length-normalized log-prob filtering boosts dream accuracy by `+1.4` to `+18.7 pp` across all `15/15` (Generation × Scale) cells with zero external verifier.
 5. **Exact `(K+1)`-Partition Top-`K` KL Distillation:** Lumps remaining vocabulary probability outside Top-`K` into an exact `(K+1)`-th tail bucket, achieving `>4,700×` teacher logit compression on 152k-vocab LLMs while guaranteeing `0 <= D_KL^(K+1) <= D_KL^full` and exact zero sharpening bias (`D_KL^(K+1)(q || q) = 0`, `grad = 0`) for any `K << V`.
 
 ---
 
 ## Key Empirical Highlights
 
-### Zero-Raw-Data Dual-LLM Continual Learning (6 Unseen Formal DSLs, `n = 3` Paired Seeds, 36 Paired Observations)
+### Zero-Raw-Data 3-Scale LLM Scaling Law (6 Unseen Formal DSLs, `n = 3` Paired Seeds, 54 Paired Observations)
 
-| Method | Raw Data Stored | OLMo 2 1B EM | OLMo 2 1B NLL | Qwen3-1.7B EM | Qwen3-1.7B NLL | Qwen3 WikiText Drift (↓) |
+| Scale (`n = 3` seeds) | `MetaPlastic` (no sleep) | `LAMOL` (`AdamW` + Hard) | `AdamW` + Soft KL (No Meta) | **`MetaSleep-v2` (Ours, 0 raw)** | *Oracle (576 raw)* | **WikiText Drift (`AdamW+SoftKL` vs Ours)** |
 |---|---:|---:|---:|---:|---:|---:|
-| `MetaPlasticAdamW` (no sleep) | `0` | `10.94% ± 1.84` | `2.7938` | `14.93% ± 0.74` | `1.9435` | `+0.2462` |
-| `AdamW` + Hard Dreaming (LAMOL) | `0` | `20.92% ± 2.75` | `2.0532` | `43.84% ± 1.33` | `1.6952` | `+0.8563` |
-| `AdamW` + Soft Partition KL | `0` | `22.75% ± 0.72` | `1.0569` | `45.79% ± 2.87` | `0.7777` | `+0.7201` |
-| **`MetaSleep-v2` (Ours)** | **`0`** | **`30.38% ± 1.48`** (`90.3%` Oracle) | **`0.9777`** | **`49.69% ± 2.49`** (`91.0%` Oracle) | **`0.7652`** | **`+0.0649`** |
-| *Oracle Raw Replay (Upper Bound)* | *576* | *`33.64% ± 2.15`* | *`1.4198`* | *`54.60% ± 1.59`* | *`1.2478`* | *`+0.2169`* |
+| **`OLMo 2 1B`** (`1.07B`) | `10.94% ± 1.84` | `20.92% ± 2.75` | `22.75% ± 0.72` | **`30.38% ± 1.48`** (`90.3%` Ora.) | *`33.64% ± 2.15`* | `+0.7428` vs **`+0.2138`** (`3.5×`) |
+| **`Qwen3-1.7B`** (`1.41B`) | `14.93% ± 0.74` | `43.84% ± 1.33` | `45.79% ± 2.87` | **`49.69% ± 2.49`** (`91.0%` Ora.) | *`54.60% ± 1.59`* | `+0.7201` vs **`+0.0649`** (`11.1×`) |
+| **`Qwen3-4B`** (`3.63B`) | `14.75% ± 0.15` | `43.36% ± 2.04` | `39.63% ± 3.91` | **`50.56% ± 3.08`** (`95.1%` Ora.) | *`53.17% ± 2.35`* | `+1.3809` vs **`+0.2491`** (`5.5×`) |
 
-- Pooled 36-pair 95% bootstrap: **`MetaSleep-v2`** statistically beats both LAMOL and `AdamW + Soft KL` on **all four axes simultaneously** (`EM*`, `NLL*`, `WikiText-103*`, and `T6` forward plasticity `*`), and **statistically beats even the 576-sample Real-Data Oracle** in `AvgFinal NLL` (`-0.4623*`) and `WikiText-103` retention (`-0.0917*`).
-- **Official 8-Task `TRACE` Benchmark** (zero hyperparameter retuning, `Qwen3-1.7B`, Seed 1): `MetaSleep-v2` reaches **`55.13% OP`** (`BWT = -3.26 pp`, `WikiText = -0.1851`), outperforming `SeqFT/AdamW` (`41.04%`, `+14.09 pp*`), `MetaPlastic` without sleep (`46.01%`, `+9.12 pp*`), `LAMOL` (`49.41%`), `AdamW + Soft KL` (`48.56%`, `+6.57 pp*`), and matching/exceeding the 512-sample Real-Data Oracle (`54.97% OP`, `1.4288` vs `1.1550` NLL).
+- **Positive scaling law for metaplasticity:** Without metaplasticity, `AdamW + Soft KL` *degrades* from `1.7B → 4B` (`45.79% → 39.63%`, `WikiText` `+1.3809`). With **`MetaSleep-v2`**, retention rises monotonically to **`95.1%`** of the 576-sample Real-Data Oracle (statistically tied at `4B`: `-2.60 pp [-7.81; +2.04]`) and beats `AdamW + Soft KL` by **`+10.94 pp*`** at `4B`.
+- **Pooled 54-pair 95% bootstrap (all 3 scales):** **`MetaSleep-v2`** statistically beats both LAMOL (`+7.51 pp*`, `-0.899*`, `-0.680 WikiText*`, `+11.89 pp T6*`) and `AdamW + Soft KL` (`+7.49 pp*`, `-0.059*`, `-0.772 WikiText*`, `+13.89 pp T6*`) on **all four axes simultaneously**, and **statistically beats even the 576-sample Real-Data Oracle** in `AvgFinal NLL` (`-0.4239*`) and `WikiText-103` retention (`-0.0639*`).
+- **Official 8-Task `TRACE` Benchmark** (zero hyperparameter retuning, `Qwen3-1.7B`, `n = 3` seeds, 24 paired obs): **`MetaSleep-v2`** reaches **`53.55% ± 2.11 OP`** (**`97.6%`** of the 512-sample Real-Data Oracle `54.87% ± 0.60`, statistical tie `-1.32 pp [-3.36; +0.56]`), `BWT = -3.30 pp`, `AvgFinal NLL = 1.1478` (`#1`, `-0.3212*` vs Oracle), and **`WikiText ΔG = -0.1373`** (`#1`, *improving* general English fluency vs `+0.1765` Oracle!), beating `SeqFT` (`+10.53 pp*`), `MetaPlastic` without sleep (`+8.87 pp*`), `LAMOL` (`+5.10 pp*`), and `AdamW + Soft KL` (`+4.55 pp*`).
 
 ---
 
@@ -146,10 +146,11 @@ pytest -v
 Released under the [MIT License](https://github.com/amaroguilherme/metaplastic/blob/main/LICENSE).
 
 ```bibtex
-@software{amaro2026metaplastic,
+@article{amaro2026metaplastic,
   author  = {Guilherme Amaro},
-  title   = {metaplastic: Biologically Inspired Post-Adam Metaplasticity and Zero-Raw-Data Generative Sleep for PyTorch},
+  title   = {Post-Adam Synaptic Metaplasticity and Zero-Raw-Data Generative Sleep for Continual Learning from MLPs to 4B Language Models},
   year    = {2026},
-  url     = {https://github.com/amaroguilherme/metaplastic}
+  doi     = {10.5281/zenodo.25496390},
+  url     = {https://doi.org/10.5281/zenodo.25496390}
 }
 ```
